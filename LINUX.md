@@ -68,5 +68,5 @@ checkpointed after every chunk (script only; narration audio is not resumed yet,
   `src/app_windows/audio_description_window.rs` (provider combo + settings)
   is the follow-up.
 - EPUB reading uses sorted chapter filenames, not OPF spine order.
-- Editing is text-only; `.docx/.odt/.epub/.pdf` are read-only (`cat`).
+- Editing is text-only; `.docx/.odt/.epub` are read-only (`cat`); PDF reading is not implemented yet.
 - Audiobook/TTS engines tied to SAPI/WASAPI/BASS remain Windows-only.

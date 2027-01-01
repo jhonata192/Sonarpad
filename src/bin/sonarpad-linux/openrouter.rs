@@ -83,7 +83,7 @@ impl Client {
                 let wait = resp.headers().get(reqwest::header::RETRY_AFTER)
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| v.parse::<u64>().ok())
-                    .map(Duration::from_secs)
+                    .map(|secs| Duration::from_secs(secs.min(300)))
                     .unwrap_or(delay);
                 eprintln!("  OpenRouter {status}; retrying in {}s", wait.as_secs());
                 std::thread::sleep(wait);

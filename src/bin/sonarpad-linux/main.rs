@@ -102,7 +102,7 @@ Audio description (OpenRouter, bring your own free key):
   sonarpad-linux tts <text> -o out.mp3  Synthesize speech
   sonarpad-linux ad <film> -o out.mp4   Describe + narrate + mix over film
   Options: --model M --tts-model M --voice V --language L
-           --chunk-seconds N (default 60) --api-key K
+           --chunk-seconds N (default 60) --api-key K --allow-paid
 
 Editor commands (one per line):
   l [start] [end]   list numbered lines
@@ -555,7 +555,7 @@ fn parse_ad_args(args: &[String]) -> Result<(CliAd, Vec<String>), String> {
         ] {
             if !list.contains(&model.as_str()) && !model.ends_with(":free") {
                 return Err(format!(
-                    "{kind} model {model} is not in the built-in free list; run `models` or pass --allow-paid"
+                    "{kind} model {model} is not a free (:free) model; run `models` or pass --allow-paid"
                 ));
             }
         }
