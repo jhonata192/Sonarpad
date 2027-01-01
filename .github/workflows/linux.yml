@@ -63,7 +63,9 @@ jobs:
             printf "installed\npackage\n" > /tmp/installed.txt
             sonarpad-linux cat /tmp/installed.txt
             test -f /usr/share/applications/sonarpad.desktop
-            test -f /usr/share/doc/sonarpad/LINUX.md
+            # Ubuntu docker images path-exclude /usr/share/doc, so check
+            # the package registry instead of the extracted doc file.
+            dpkg -L sonarpad | grep -Fx /usr/share/doc/sonarpad/LINUX.md
             dpkg -L sonarpad
             apt-get remove -y sonarpad
             test ! -e /usr/bin/sonarpad-linux
