@@ -2,29 +2,71 @@ name: Linux
 on:
   push:
     branches: [master]
+    tags: ["linux-v*"]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install system deps
-        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libssl-dev ffmpeg libdbus-1-dev
-      - uses: dtolnay/rust-toolchain@stable
+        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libssl-dev ffmpeg libdbus-1-dev dpkg-dev lintian desktop-file-utils
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, pinned
+        with:
+          toolchain: stable-2027-01-01
       - name: Check + test Linux binary
-        run: cargo test --bin sonarpad-linux
+        run: cargo test --locked --bin sonarpad-linux
       - name: Build release
-        run: cargo build --release --bin sonarpad-linux
-      - name: Smoke test
+        run: cargo build --locked --release --bin sonarpad-linux
+      - name: Smoke test binary
         run: |
           ./target/release/sonarpad-linux --version
           ./target/release/sonarpad-linux models
           printf 'hello\nworld\n' > /tmp/a.txt
           ./target/release/sonarpad-linux cat /tmp/a.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sonarpad-linux-x86_64
-          path: |
-            target/release/sonarpad-linux
-            packaging/linux/sonarpad.desktop
-            LINUX.md
+      - name: Build .deb package
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/linux-v* ]]; then
+            DEB_VERSION="${GITHUB_REF_NAME#linux-v}"
+            export DEB_VERSION="${DEB_VERSION%%-*}-1"
+          fi
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          packaging/linux/build-deb.sh
+          ls -lh dist/
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --contents dist/*.deb
+          (cd dist && sha256sum -c ./*.deb.sha256)
+          desktop-file-validate packaging/linux/sonarpad.desktop
+          lintian --fail-on error dist/*.deb
+      # No artifact upload / release: the upstream LICENSE prohibits
+      # redistributing derivative binaries without written permission.
+      # CI proves the .deb builds and installs; distribution stays local.
+      - name: Test .deb in clean Ubuntu 24.04 container
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 bash -euo pipefail -c '
+            cd /dist && sha256sum -c ./*.deb.sha256
+            apt-get update
+            apt-get install -y /dist/sonarpad_*.deb
+            sonarpad-linux --version
+            sonarpad --version
+            printf "installed\npackage\n" > /tmp/installed.txt
+            sonarpad-linux cat /tmp/installed.txt
+            test -f /usr/share/applications/sonarpad.desktop
+            test -f /usr/share/doc/sonarpad/LINUX.md
+            dpkg -L sonarpad
+            apt-get remove -y sonarpad
+            test ! -e /usr/bin/sonarpad-linux
+            test ! -e /usr/bin/sonarpad
+            test ! -e /usr/share/applications/sonarpad.desktop
+          '

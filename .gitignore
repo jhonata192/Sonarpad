@@ -74,3 +74,6 @@ bridge/dist/
 /NOTE_PDF_GIAPPONESE_20261010.txt
 /guida.zip
 /dll/audio_description_bridge.exe
+
+# Generated Debian package
+/dist/

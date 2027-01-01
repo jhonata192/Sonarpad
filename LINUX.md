@@ -23,6 +23,30 @@ cargo build --release --bin sonarpad-linux
 ./target/release/sonarpad-linux --help
 ```
 
+## Debian package (.deb)
+
+Supported target: **Ubuntu 24.04 / glibc 2.39 or newer** (the package
+declares `libc6 (>= 2.39)`; older distros will refuse it instead of
+installing a binary that cannot start).
+
+CI (`.github/workflows/linux.yml`) builds the `.deb` on pushes to
+`master`, pull requests, manual dispatch and `linux-v<version>` tags,
+installs it in a clean Ubuntu 24.04 container as a smoke test. The
+`.deb` is not uploaded as an artifact or published as a release: the
+upstream `LICENSE` prohibits redistribution of derivative binaries
+without the author's prior written permission, so distribution needs
+that authorization first; build it locally as below.
+
+Build it locally the same way:
+
+```sh
+cargo build --locked --release --bin sonarpad-linux
+packaging/linux/build-deb.sh        # writes dist/sonarpad_<version>-1_<arch>.deb
+(cd dist && sha256sum -c ./*.deb.sha256)
+sudo apt install ./dist/sonarpad_*.deb
+sonarpad-linux --version
+```
+
 ## Audio description with OpenRouter
 
 Alongside the existing providers (Sonarpad AI service with Gemini/Qwen, or a
