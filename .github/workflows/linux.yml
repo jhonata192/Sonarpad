@@ -22,7 +22,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libssl-dev ffmpeg libdbus-1-dev dpkg-dev lintian desktop-file-utils
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, pinned
         with:
-          toolchain: stable-2027-01-01
+          toolchain: stable
       - name: Check + test Linux binary
         run: cargo test --locked --bin sonarpad-linux
       - name: Build release
