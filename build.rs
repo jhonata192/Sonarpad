@@ -7,6 +7,13 @@ fn main() {
 
     let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     embed_windows_manifest(&root);
+    if std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() != "windows" {
+        // Linux/macOS: no MSVC static libs, DLL copying or Windows system libs.
+        // FFmpeg bindings are still generated when FFMPEG_DIR points to a
+        // native installation (e.g. /usr on Debian/Ubuntu).
+        generate_ffmpeg_bindings();
+        return;
+    }
     let lib_dir = std::path::Path::new(&root).join("lib64");
     let dll_dir = std::path::Path::new(&root).join("dll");
 
@@ -92,8 +99,13 @@ fn embed_windows_manifest(root: &str) {
 
 fn generate_ffmpeg_bindings() {
     let ffmpeg_dir = std::env::var("FFMPEG_DIR").ok().or_else(|| {
-        let local_path =
-            std::path::Path::new(r"C:\rustnotepad\rustnotepad\vcpkg_installed\x64-windows");
+        let local_path = if cfg!(windows) {
+            std::path::PathBuf::from(r"C:\rustnotepad\rustnotepad\vcpkg_installed\x64-windows")
+        } else if std::path::Path::new("/usr/include/libavformat/avformat.h").exists() {
+            std::path::PathBuf::from("/usr")
+        } else {
+            std::path::PathBuf::from("/nonexistent-ffmpeg")
+        };
         if local_path.exists() {
             Some(local_path.to_string_lossy().to_string())
         } else {

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Sonarpad
+Comment=Accessible notepad and audio-description tool
+Exec=sonarpad-linux edit %f
+Terminal=true
+Categories=Office;TextEditor;Accessibility;
+MimeType=text/plain;text/markdown;

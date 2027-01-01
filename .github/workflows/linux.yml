@@ -1,0 +1,30 @@
+name: Linux
+on:
+  push:
+    branches: [master]
+  pull_request:
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system deps
+        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libssl-dev ffmpeg libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check + test Linux binary
+        run: cargo test --bin sonarpad-linux
+      - name: Build release
+        run: cargo build --release --bin sonarpad-linux
+      - name: Smoke test
+        run: |
+          ./target/release/sonarpad-linux --version
+          ./target/release/sonarpad-linux models
+          printf 'hello\nworld\n' > /tmp/a.txt
+          ./target/release/sonarpad-linux cat /tmp/a.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sonarpad-linux-x86_64
+          path: |
+            target/release/sonarpad-linux
+            packaging/linux/sonarpad.desktop
+            LINUX.md
