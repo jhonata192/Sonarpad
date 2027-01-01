@@ -48,9 +48,10 @@ jobs:
           (cd dist && sha256sum -c ./*.deb.sha256)
           desktop-file-validate packaging/linux/sonarpad.desktop
           lintian --fail-on error dist/*.deb
-      # No artifact upload / release: the upstream LICENSE prohibits
+      # No public artifact/release: the upstream LICENSE prohibits
       # redistributing derivative binaries without written permission.
-      # CI proves the .deb builds and installs; distribution stays local.
+      # The tag-only job below therefore creates a DRAFT release, visible
+      # only to repository collaborators, for the owner's personal use.
       - name: Test .deb in clean Ubuntu 24.04 container
         shell: bash
         run: |
@@ -72,3 +73,192 @@ jobs:
             test ! -e /usr/bin/sonarpad
             test ! -e /usr/share/applications/sonarpad.desktop
           '
+
+  draft-release:
+    name: Draft release (.deb, personal use)
+    # Only an explicit version tag in the owner's fork may create the draft.
+    # A public release would redistribute a derivative binary, which the
+    # upstream LICENSE prohibits without prior written permission; a draft
+    # release is visible only to collaborators with write access.
+    if: >-
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/linux-v') &&
+      github.repository == 'jhonata192/Sonarpad'
+    needs: linux
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      # Do not persist the contents:write token where build scripts can read
+      # it; only the final gh step receives GH_TOKEN explicitly.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install system deps
+        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libssl-dev ffmpeg libdbus-1-dev dpkg-dev lintian desktop-file-utils
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, pinned
+        with:
+          toolchain: stable
+      - name: Validate tag matches Cargo version
+        shell: bash
+        run: |
+          cargo_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+          if [[ -z "$cargo_version" ]]; then
+            echo "error: could not read version from Cargo.toml" >&2
+            exit 1
+          fi
+          expected="linux-v${cargo_version}"
+          if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
+            echo "error: tag '$GITHUB_REF_NAME' != expected '$expected'" >&2
+            exit 1
+          fi
+      - name: Build release binary
+        run: cargo build --locked --release --bin sonarpad-linux
+      - name: Build and verify .deb package
+        shell: bash
+        run: |
+          ./target/release/sonarpad-linux --version
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          packaging/linux/build-deb.sh
+          ls -lh dist/
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --contents dist/*.deb
+          (cd dist && sha256sum -c ./*.deb.sha256)
+          desktop-file-validate packaging/linux/sonarpad.desktop
+          lintian --fail-on error dist/*.deb
+      - name: Test .deb in clean Ubuntu 24.04 container
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 bash -euo pipefail -c '
+            cd /dist && sha256sum -c ./*.deb.sha256
+            apt-get update
+            apt-get install -y /dist/sonarpad_*.deb
+            sonarpad-linux --version
+            sonarpad --version
+            printf "installed\npackage\n" > /tmp/installed.txt
+            sonarpad-linux cat /tmp/installed.txt
+            apt-get remove -y sonarpad
+            test ! -e /usr/bin/sonarpad-linux
+          '
+      - name: Create or update draft release with .deb
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -Eeuo pipefail
+          shopt -s nullglob
+          # Any failure after this point removes a draft release instead of
+          # leaving uploaded assets exposed.
+          mutation_started=false
+          release_id=""
+          cleanup_failed_draft() {
+            # Only clean up once this run has started mutating the release;
+            # delete by ID when known so a pre-existing release is never
+            # removed by a transient pre-check failure.
+            [[ "$mutation_started" == "true" ]] || return 0
+            if [[ -n "$release_id" ]]; then
+              gh api --method DELETE "repos/$GH_REPO/releases/$release_id" >/dev/null 2>&1 || true
+            else
+              gh release delete "$GITHUB_REF_NAME" --yes >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup_failed_draft ERR
+          assets=(dist/*.deb dist/*.deb.sha256)
+          if [[ ${#assets[@]} -ne 2 ]]; then
+            echo "error: expected one .deb and one .sha256, found: ${assets[*]}" >&2
+            exit 1
+          fi
+          # Personal-use draft only: refuse if anyone besides the owner has
+          # write access (they could download the draft assets).
+          writers="$(gh api --paginate "repos/$GH_REPO/collaborators" \
+            --jq '.[] | select(.permissions.push == true) | .login' | sort)"
+          if [[ "$writers" != "jhonata192" ]]; then
+            echo "error: write collaborators are not only jhonata192: $writers" >&2
+            exit 1
+          fi
+          # The tag must still point at the commit this workflow built.
+          tag_type="$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.type)"
+          tag_sha="$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)"
+          if [[ "$tag_type" == "tag" ]]; then
+            tag_sha="$(gh api "repos/$GH_REPO/git/tags/$tag_sha" --jq .object.sha)"
+          fi
+          if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+            echo "error: tag $GITHUB_REF_NAME points at $tag_sha, expected $GITHUB_SHA" >&2
+            exit 1
+          fi
+          notes=$'Linux terminal edition (.deb) for the repository owner\'s personal use.\n\nThis release is intentionally kept as a draft: the upstream LICENSE prohibits redistribution of derivative binaries without prior written permission. Do not publish or redistribute these assets without that permission.'
+          # List releases (drafts included for writers) so an API failure
+          # fails the step instead of being mistaken for "no release".
+          release_json="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\")")"
+          if [[ -n "$release_json" ]]; then
+            release_id="$(jq -r .id <<<"$release_json")"
+            is_draft="$(jq -r .draft <<<"$release_json")"
+            if [[ "$is_draft" != "true" ]]; then
+              echo "error: release $GITHUB_REF_NAME already exists and is not a draft; refusing to upload" >&2
+              exit 1
+            fi
+            mutation_started=true
+            while read -r existing_asset; do
+              case " ${assets[*]##*/} " in
+                *" $existing_asset "*) ;;
+                *) gh release delete-asset "$GITHUB_REF_NAME" "$existing_asset" --yes ;;
+              esac
+            done < <(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
+            gh release edit "$GITHUB_REF_NAME" --draft \
+              --title "Sonarpad Linux ${GITHUB_REF_NAME#linux-v}" \
+              --notes "$notes"
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+          else
+            mutation_started=true
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+              --draft \
+              --verify-tag \
+              --title "Sonarpad Linux ${GITHUB_REF_NAME#linux-v}" \
+              --notes "$notes"
+          fi
+          release_id="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id")"
+          gh release view "$GITHUB_REF_NAME" --json tagName,isDraft,assets \
+            --jq '{tagName,isDraft,assets:[.assets[].name]}'
+          if [[ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" != "true" ]]; then
+            gh release delete "$GITHUB_REF_NAME" --yes || true
+            echo "error: release is not a draft; deleted" >&2
+            exit 1
+          fi
+          # Re-verify guards and asset contents after upload; on any
+          # divergence remove the draft rather than leave it exposed.
+          writers_after="$(gh api --paginate "repos/$GH_REPO/collaborators" \
+            --jq '.[] | select(.permissions.push == true) | .login' | sort)"
+          tag_type_after="$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.type)"
+          tag_sha_after="$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)"
+          if [[ "$tag_type_after" == "tag" ]]; then
+            tag_sha_after="$(gh api "repos/$GH_REPO/git/tags/$tag_sha_after" --jq .object.sha)"
+          fi
+          if [[ "$writers_after" != "jhonata192" || "$tag_sha_after" != "$GITHUB_SHA" ]]; then
+            gh release delete "$GITHUB_REF_NAME" --yes || true
+            echo "error: post-upload guard divergence; draft deleted" >&2
+            exit 1
+          fi
+          download_dir="$(mktemp -d)"
+          gh release download "$GITHUB_REF_NAME" --dir "$download_dir"
+          for asset in "${assets[@]}"; do
+            name="${asset##*/}"
+            if ! cmp -s "$asset" "$download_dir/$name"; then
+              gh release delete "$GITHUB_REF_NAME" --yes || true
+              echo "error: downloaded asset $name differs; draft deleted" >&2
+              exit 1
+            fi
+          done
+          rm -rf "$download_dir"
+          expected_assets="$(printf '%s\n' "${assets[@]##*/}" | sort)"
+          actual_assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | sort)"
+          if [[ "$actual_assets" != "$expected_assets" ]]; then
+            echo "error: draft assets differ from built assets" >&2
+            echo "expected: $expected_assets" >&2
+            echo "actual: $actual_assets" >&2
+            gh release delete "$GITHUB_REF_NAME" --yes || true
+            exit 1
+          fi

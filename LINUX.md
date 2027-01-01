@@ -31,11 +31,20 @@ installing a binary that cannot start).
 
 CI (`.github/workflows/linux.yml`) builds the `.deb` on pushes to
 `master`, pull requests, manual dispatch and `linux-v<version>` tags,
-installs it in a clean Ubuntu 24.04 container as a smoke test. The
-`.deb` is not uploaded as an artifact or published as a release: the
+and installs it in a clean Ubuntu 24.04 container as a smoke test. On a
+`linux-v<version>` tag in the owner's fork, CI also attaches the `.deb`
+and its SHA-256 file to a **draft** GitHub release for the owner's
+personal use. It is deliberately not a public release or artifact: the
 upstream `LICENSE` prohibits redistribution of derivative binaries
-without the author's prior written permission, so distribution needs
-that authorization first; build it locally as below.
+without the author's prior written permission. Do not publish the draft
+or redistribute its assets without that authorization. To trigger it,
+push a tag named exactly `linux-v<version>` matching `Cargo.toml` (for
+example `linux-v0.9.39`); the owner can then download the assets from the
+draft release while logged in, or with
+`gh release download linux-v<version>`. Draft releases are visible to
+every collaborator with write access, so this personal-use route assumes
+the owner is the only such collaborator and there are no pending
+write invitations; delete draft releases before inviting anyone else.
 
 Build it locally the same way:
 
